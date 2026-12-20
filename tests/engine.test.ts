@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { generateRandomStudioParams, STUDIO_PRESETS } from "../src/data/presets";
 import { SAMPLE_ASSETS } from "../src/data/sampleAssets";
-import { computeAspectCrop, hexToRgbNormalized } from "../src/utils/cropMath";
+import { DEFAULT_STUDIO_PARAMS } from "../src/engine/types";
+import {
+  computeAspectCrop,
+  computeCropToNumericAspect,
+  hexToRgbNormalized,
+} from "../src/utils/cropMath";
 
 describe("computeAspectCrop", () => {
   it("preserves original aspect ratio and caps maxEdge cleanly", () => {
@@ -72,5 +77,33 @@ describe("STUDIO_PRESETS and randomizer", () => {
 
   it("defines 6 built-in starter artworks", () => {
     expect(SAMPLE_ASSETS).toHaveLength(6);
+  });
+
+  it("crops secondary v2 source cleanly to match primary output aspect", () => {
+    const cropB = computeCropToNumericAspect(1920, 1080, 1080 / 1350);
+    expect(cropB.scaleY).toBeCloseTo(1, 5);
+    expect(cropB.scaleX).toBeCloseTo((1080 / 1350) / (1920 / 1080), 4);
+    expect(cropB.offsetX).toBeGreaterThan(0.25);
+  });
+
+  it("preserves active v2 blend state across presets and randomizes borderlines when enabled", () => {
+    const activeBlend = {
+      ...DEFAULT_STUDIO_PARAMS.blend,
+      enabled: true,
+      borderMode: "random-steps" as const,
+      mergeStyle: "halftone" as const,
+    };
+    const presetApplied = STUDIO_PRESETS[2].apply("1:1", activeBlend);
+    expect(presetApplied.blend.enabled).toBe(true);
+    expect(presetApplied.blend.borderMode).toBe("random-steps");
+
+    const rand = generateRandomStudioParams(
+      "1:1",
+      DEFAULT_STUDIO_PARAMS.interaction,
+      activeBlend,
+    );
+    expect(rand.blend.enabled).toBe(true);
+    expect(rand.blend.position).toBeGreaterThanOrEqual(0.32);
+    expect(rand.blend.position).toBeLessThanOrEqual(0.68);
   });
 });

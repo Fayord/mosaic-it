@@ -1,7 +1,13 @@
-import { computeAspectCrop, hexToRgbNormalized } from "../utils/cropMath";
+import {
+  computeAspectCrop,
+  computeCropToNumericAspect,
+  hexToRgbNormalized,
+} from "../utils/cropMath";
 import { COMPOSITE_FRAG } from "./shaders/composite.frag";
 import { BLUR_FRAG, FULLSCREEN_VERT, PREGRADE_FRAG } from "./shaders/pregrade.frag";
 import type {
+  BlendBorderMode,
+  BlendMergeStyle,
   ColorMode,
   GroutMode,
   InteractionMode,
@@ -40,6 +46,21 @@ const INTERACT_TO_INT: Record<InteractionMode, number> = {
   off: 0,
   push: 1,
   attract: 2,
+};
+
+const MERGE_STYLE_TO_INT: Record<BlendMergeStyle, number> = {
+  halftone: 0,
+  split: 1,
+  blend: 2,
+};
+
+const BORDER_MODE_TO_INT: Record<BlendBorderMode, number> = {
+  straight: 0,
+  "random-steps": 1,
+  "organic-noise": 2,
+  wave: 3,
+  radial: 4,
+  luminance: 5,
 };
 
 function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
@@ -126,6 +147,25 @@ function resizeFboTarget(gl: WebGL2RenderingContext, target: FboTarget, width: n
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 }
 
+function initPlaceholderTexture(gl: WebGL2RenderingContext, tex: WebGLTexture) {
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.RGBA,
+    1,
+    1,
+    0,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    new Uint8Array([18, 18, 18, 255]),
+  );
+}
+
 export class MosaicRenderer {
   private canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
@@ -136,6 +176,7 @@ export class MosaicRenderer {
   private compositeProgram: WebGLProgram;
 
   private sourceTex: WebGLTexture;
+  private sourceTexB: WebGLTexture;
   private gradedTarget: FboTarget;
   private blurTargetA: FboTarget;
   private blurTargetB: FboTarget;
@@ -145,6 +186,10 @@ export class MosaicRenderer {
   private sourceHeight = 1350;
   private isLiveVideo = false;
   private mirrorX = false;
+
+  private secondaryElement: TexImageSource | null = null;
+  private secondaryWidth = 1080;
+  private secondaryHeight = 1350;
 
   private params: StudioParams;
   private compareRaw = false;
@@ -183,29 +228,16 @@ export class MosaicRenderer {
 
     const vao = gl.createVertexArray();
     const sourceTex = gl.createTexture();
-    if (!vao || !sourceTex) {
+    const sourceTexB = gl.createTexture();
+    if (!vao || !sourceTex || !sourceTexB) {
       throw new Error("Failed to initialize WebGL2 state.");
     }
     this.vao = vao;
     this.sourceTex = sourceTex;
+    this.sourceTexB = sourceTexB;
 
-    gl.bindTexture(gl.TEXTURE_2D, sourceTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    // Initialize 1x1 placeholder pixel
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.RGBA,
-      1,
-      1,
-      0,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      new Uint8Array([18, 18, 18, 255]),
-    );
+    initPlaceholderTexture(gl, sourceTex);
+    initPlaceholderTexture(gl, sourceTexB);
 
     this.pregradeProgram = createProgram(gl, FULLSCREEN_VERT, PREGRADE_FRAG);
     this.blurProgram = createProgram(gl, FULLSCREEN_VERT, BLUR_FRAG);
@@ -231,7 +263,17 @@ export class MosaicRenderer {
     this.mirrorX = Boolean(options?.mirrorX);
 
     if (!this.isLiveVideo) {
-      this.uploadSourceTexture();
+      this.uploadTexture(this.sourceTex, this.sourceElement);
+    }
+    this.requestRender();
+  }
+
+  public setSecondarySource(source: TexImageSource | null, width: number, height: number) {
+    this.secondaryElement = source;
+    this.secondaryWidth = Math.max(2, width);
+    this.secondaryHeight = Math.max(2, height);
+    if (source) {
+      this.uploadTexture(this.sourceTexB, source);
     }
     this.requestRender();
   }
@@ -259,12 +301,11 @@ export class MosaicRenderer {
     this.needsRender = true;
   }
 
-  private uploadSourceTexture() {
-    if (!this.sourceElement) return;
+  private uploadTexture(tex: WebGLTexture, element: TexImageSource) {
     const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_2D, this.sourceTex);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.sourceElement);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, element);
   }
 
   private startLoop() {
@@ -279,7 +320,7 @@ export class MosaicRenderer {
             this.sourceWidth = this.sourceElement.videoWidth;
             this.sourceHeight = this.sourceElement.videoHeight;
           }
-          this.uploadSourceTexture();
+          this.uploadTexture(this.sourceTex, this.sourceElement);
           this.needsRender = true;
         }
       }
@@ -320,10 +361,21 @@ export class MosaicRenderer {
     previewChecker: boolean,
   ): { width: number; height: number; tilesEstimate: number } {
     const gl = this.gl;
-    const { aspectRatio, mosaic, grout, color, interaction } = this.params;
+    const { aspectRatio, mosaic, grout, color, interaction, blend } = this.params;
     const crop = computeAspectCrop(this.sourceWidth, this.sourceHeight, aspectRatio, maxEdge);
     const outW = crop.outputWidth;
     const outH = crop.outputHeight;
+    const outAspect = outW / Math.max(1, outH);
+    const cropB = computeCropToNumericAspect(
+      this.secondaryWidth,
+      this.secondaryHeight,
+      outAspect,
+    );
+
+    const shortEdge = Math.min(outW, outH);
+    const tileSizePx = Math.max(4, (mosaic.tileSize / 1000) * shortEdge);
+    const mosaicAngleRad = (mosaic.angle * Math.PI) / 180;
+    const blendActive = blend.enabled && this.secondaryElement !== null;
 
     if (this.canvas.width !== outW || this.canvas.height !== outH) {
       this.canvas.width = outW;
@@ -338,7 +390,7 @@ export class MosaicRenderer {
 
     gl.bindVertexArray(this.vao);
 
-    // PASS 1: Aspect crop + coupled pre-grade + posterize -> gradedTarget
+    // PASS 1: Aspect crop + V2 Dual-Image Halftone/Borderline Merge + Coupled Tone/Posterize
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.gradedTarget.fbo);
     gl.viewport(0, 0, outW, outH);
     gl.useProgram(this.pregradeProgram);
@@ -346,9 +398,39 @@ export class MosaicRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTex);
     gl.uniform1i(gl.getUniformLocation(this.pregradeProgram, "u_sourceTex"), 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.sourceTexB);
+    gl.uniform1i(gl.getUniformLocation(this.pregradeProgram, "u_sourceTexB"), 1);
+
     gl.uniform2f(gl.getUniformLocation(this.pregradeProgram, "u_cropOffset"), crop.offsetX, crop.offsetY);
     gl.uniform2f(gl.getUniformLocation(this.pregradeProgram, "u_cropScale"), crop.scaleX, crop.scaleY);
+    gl.uniform2f(gl.getUniformLocation(this.pregradeProgram, "u_cropOffsetB"), cropB.offsetX, cropB.offsetY);
+    gl.uniform2f(gl.getUniformLocation(this.pregradeProgram, "u_cropScaleB"), cropB.scaleX, cropB.scaleY);
     gl.uniform1i(gl.getUniformLocation(this.pregradeProgram, "u_mirrorX"), this.mirrorX ? 1 : 0);
+
+    gl.uniform2f(gl.getUniformLocation(this.pregradeProgram, "u_resolution"), outW, outH);
+    gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_tileSizePx"), tileSizePx);
+    gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_mosaicAngleRad"), mosaicAngleRad);
+
+    gl.uniform1i(gl.getUniformLocation(this.pregradeProgram, "u_blendEnabled"), blendActive ? 1 : 0);
+    gl.uniform1i(
+      gl.getUniformLocation(this.pregradeProgram, "u_mergeStyle"),
+      MERGE_STYLE_TO_INT[blend.mergeStyle],
+    );
+    gl.uniform1i(
+      gl.getUniformLocation(this.pregradeProgram, "u_borderMode"),
+      BORDER_MODE_TO_INT[blend.borderMode],
+    );
+    gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_blendPosition"), blend.position);
+    gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_blendFeather"), blend.feather);
+    gl.uniform1f(
+      gl.getUniformLocation(this.pregradeProgram, "u_blendAngleRad"),
+      (blend.angle * Math.PI) / 180,
+    );
+    gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_blendRandomness"), blend.randomness);
+    gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_blendSeed"), blend.seed);
+
     gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_brightness"), color.brightness);
     gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_contrast"), color.contrast);
     gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_saturation"), color.saturation);
@@ -357,16 +439,14 @@ export class MosaicRenderer {
     gl.uniform1f(gl.getUniformLocation(this.pregradeProgram, "u_colorLevels"), color.colorLevels);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // Generate mipmaps on gradedTarget so cell sampling gets instant area averaging
     gl.bindTexture(gl.TEXTURE_2D, this.gradedTarget.tex);
     gl.generateMipmap(gl.TEXTURE_2D);
 
-    // PASS 2: Two-iteration separable Gaussian blur for silky frosted glass & tile blur
+    // PASS 2: Separable Gaussian blur pyramid
     gl.useProgram(this.blurProgram);
     gl.uniform1i(gl.getUniformLocation(this.blurProgram, "u_inputTex"), 0);
     const blurRadiusScale = 1.0 + grout.blurStrength * 2.2 + mosaic.softness * 1.4;
 
-    // Iteration 1: gradedTarget -> blurTargetA (H) -> blurTargetB (V)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.blurTargetA.fbo);
     gl.viewport(0, 0, blurW, blurH);
     gl.activeTexture(gl.TEXTURE0);
@@ -380,7 +460,6 @@ export class MosaicRenderer {
     gl.uniform2f(gl.getUniformLocation(this.blurProgram, "u_direction"), 0, blurRadiusScale);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // Iteration 2 for deeper frosted-glass smoothness
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.blurTargetA.fbo);
     gl.bindTexture(gl.TEXTURE_2D, this.blurTargetB.tex);
     gl.uniform2f(gl.getUniformLocation(this.blurProgram, "u_direction"), blurRadiusScale * 1.35, 0);
@@ -398,8 +477,6 @@ export class MosaicRenderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.compositeProgram);
 
-    const shortEdge = Math.min(outW, outH);
-    const tileSizePx = Math.max(4, (mosaic.tileSize / 1000) * shortEdge);
     const tilesEstimate = Math.max(
       1,
       Math.round((outW / tileSizePx) * (outH / tileSizePx)),
@@ -417,10 +494,17 @@ export class MosaicRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTex);
     gl.uniform1i(gl.getUniformLocation(this.compositeProgram, "u_rawSourceTex"), 2);
 
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.sourceTexB);
+    gl.uniform1i(gl.getUniformLocation(this.compositeProgram, "u_rawSourceTexB"), 3);
+
     gl.uniform2f(gl.getUniformLocation(this.compositeProgram, "u_resolution"), outW, outH);
     gl.uniform2f(gl.getUniformLocation(this.compositeProgram, "u_cropOffset"), crop.offsetX, crop.offsetY);
     gl.uniform2f(gl.getUniformLocation(this.compositeProgram, "u_cropScale"), crop.scaleX, crop.scaleY);
+    gl.uniform2f(gl.getUniformLocation(this.compositeProgram, "u_cropOffsetB"), cropB.offsetX, cropB.offsetY);
+    gl.uniform2f(gl.getUniformLocation(this.compositeProgram, "u_cropScaleB"), cropB.scaleX, cropB.scaleY);
     gl.uniform1i(gl.getUniformLocation(this.compositeProgram, "u_mirrorX"), this.mirrorX ? 1 : 0);
+    gl.uniform1i(gl.getUniformLocation(this.compositeProgram, "u_blendEnabled"), blendActive ? 1 : 0);
 
     gl.uniform1i(gl.getUniformLocation(this.compositeProgram, "u_shape"), SHAPE_TO_INT[mosaic.shape]);
     gl.uniform1f(gl.getUniformLocation(this.compositeProgram, "u_tileSizePx"), tileSizePx);
@@ -438,10 +522,7 @@ export class MosaicRenderer {
       gl.getUniformLocation(this.compositeProgram, "u_halftoneScale"),
       mosaic.halftoneScale,
     );
-    gl.uniform1f(
-      gl.getUniformLocation(this.compositeProgram, "u_angleRad"),
-      (mosaic.angle * Math.PI) / 180,
-    );
+    gl.uniform1f(gl.getUniformLocation(this.compositeProgram, "u_angleRad"), mosaicAngleRad);
     gl.uniform1f(gl.getUniformLocation(this.compositeProgram, "u_jitter"), mosaic.jitter);
 
     const groutRgb = hexToRgbNormalized(grout.color);
@@ -535,7 +616,6 @@ export class MosaicRenderer {
     }
     ctx2d.drawImage(this.canvas, 0, 0);
 
-    // Restore interactive preview immediately in the same tick to prevent visual jump
     this.compareRaw = prevCompare;
     const previewMaxEdge = window.innerWidth < 768 ? 1280 : 1680;
     this.executePipeline(previewMaxEdge, true);
@@ -561,6 +641,7 @@ export class MosaicRenderer {
     gl.deleteProgram(this.blurProgram);
     gl.deleteProgram(this.compositeProgram);
     gl.deleteTexture(this.sourceTex);
+    gl.deleteTexture(this.sourceTexB);
     gl.deleteTexture(this.gradedTarget.tex);
     gl.deleteFramebuffer(this.gradedTarget.fbo);
     gl.deleteTexture(this.blurTargetA.tex);

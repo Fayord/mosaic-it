@@ -7,11 +7,15 @@ out vec4 outColor;
 uniform sampler2D u_gradedTex;
 uniform sampler2D u_blurTex;
 uniform sampler2D u_rawSourceTex;
+uniform sampler2D u_rawSourceTexB;
 
 uniform vec2 u_resolution;
 uniform vec2 u_cropOffset;
 uniform vec2 u_cropScale;
+uniform vec2 u_cropOffsetB;
+uniform vec2 u_cropScaleB;
 uniform int u_mirrorX;
+uniform int u_blendEnabled;
 
 // Mosaic geometry
 uniform int u_shape; // 0=square, 1=circle, 2=hex, 3=triangle, 4=diamond, 5=voronoi, 6=cross, 7=pill
@@ -97,17 +101,23 @@ vec2 gridToScreenPx(vec2 gPx) {
   return rotate2d(gPx, -u_angleRad) + center;
 }
 
-vec3 sampleCellColor(vec2 gCenterPx) {
+vec4 sampleCellData(vec2 gCenterPx) {
   vec2 screenPx = gridToScreenPx(gCenterPx);
   vec2 uv = clamp(screenPx / u_resolution, 0.001, 0.999);
   float lod = clamp(log2(max(1.0, u_tileSizePx * 0.55)), 0.0, 6.0);
-  vec3 col = textureLod(u_gradedTex, uv, lod).rgb;
+  vec4 samp = textureLod(u_gradedTex, uv, lod);
+  vec3 col = samp.rgb;
   if (u_colorLevels < 31.5) {
     float lv = max(2.0, floor(u_colorLevels + 0.5));
     col = floor(col * (lv - 0.001) + 0.5 / lv) / (lv - 1.0);
     col = clamp(col, 0.0, 1.0);
   }
-  return col;
+  float blendScale = u_blendEnabled == 1 ? clamp(samp.a * 2.0, 0.52, 1.15) : 1.0;
+  return vec4(col, blendScale);
+}
+
+vec3 sampleCellColor(vec2 gCenterPx) {
+  return sampleCellData(gCenterPx).rgb;
 }
 
 float halftoneFactor(vec3 col) {
@@ -117,6 +127,15 @@ float halftoneFactor(vec3 col) {
   float target = u_halftoneScale > 0.0 ? (1.0 - y) : y;
   float amt = abs(u_halftoneScale);
   return mix(1.0, mix(0.22, 1.28, target), amt);
+}
+
+float cellScaleFactor(vec2 gCenterPx, vec3 col) {
+  float ht = halftoneFactor(col);
+  if (u_blendEnabled == 0) return ht;
+  vec2 screenPx = gridToScreenPx(gCenterPx);
+  vec2 uv = clamp(screenPx / u_resolution, 0.001, 0.999);
+  float blendScale = clamp(textureLod(u_gradedTex, uv, 0.0).a * 2.0, 0.52, 1.15);
+  return ht * blendScale;
 }
 
 float sdRoundBox(vec2 p, vec2 b, float r) {
@@ -175,7 +194,7 @@ void evalGridShapes(vec2 gPx, float S, out float outDist, out vec3 outCol) {
   vec2 c0CenterWork = (baseCell + 0.5) * S + cellJitterOffset(baseCell, S);
   vec2 c0CenterG = u_shape == 4 ? rotate2d(c0CenterWork, -0.785398163) : c0CenterWork;
   vec3 c0Col = sampleCellColor(c0CenterG);
-  float r0 = max(1.2, baseHalf * halftoneFactor(c0Col));
+  float r0 = max(1.2, baseHalf * cellScaleFactor(c0CenterG, c0Col));
 
   // Evaluate 3x3 cells so overlapping / jittered / halftone-grown neighbors never clip at cell borders
   for (int dy = -1; dy <= 1; dy++) {
@@ -184,7 +203,7 @@ void evalGridShapes(vec2 gPx, float S, out float outDist, out vec3 outCol) {
       vec2 nCenterWork = (nc + 0.5) * S + cellJitterOffset(nc, S);
       vec2 nCenterG = u_shape == 4 ? rotate2d(nCenterWork, -0.785398163) : nCenterWork;
       vec3 nCol = sampleCellColor(nCenterG);
-      float rn = max(1.2, baseHalf * halftoneFactor(nCol));
+      float rn = max(1.2, baseHalf * cellScaleFactor(nCenterG, nCol));
       vec2 local = workPx - nCenterWork;
 
       float dShape = 1e5;
@@ -339,7 +358,7 @@ void evalHexShape(vec2 gPx, float S, out float outDist, out vec3 outCol) {
 
   vec2 c0Px = hexToPixel(centerQR, hexR) + cellJitterOffset(centerQR, S * 0.65);
   vec3 c0Col = sampleCellColor(c0Px);
-  float r0 = max(1.2, baseRadius * halftoneFactor(c0Col));
+  float r0 = max(1.2, baseRadius * cellScaleFactor(c0Px, c0Col));
   float roundR = u_cornerRounding * r0 * 0.55;
 
   float minDist = sdHexagon(rotate2d(gPx - c0Px, 0.5235988), max(0.5, r0 - roundR)) - roundR;
@@ -364,7 +383,7 @@ void evalHexShape(vec2 gPx, float S, out float outDist, out vec3 outCol) {
     vec2 nQR = centerQR + hexDirs[i];
     vec2 nPx = hexToPixel(nQR, hexR) + cellJitterOffset(nQR, S * 0.65);
     vec3 nCol = sampleCellColor(nPx);
-    float rn = max(1.2, baseRadius * halftoneFactor(nCol));
+    float rn = max(1.2, baseRadius * cellScaleFactor(nPx, nCol));
     float rrn = u_cornerRounding * rn * 0.55;
     float dN = sdHexagon(rotate2d(gPx - nPx, 0.5235988), max(0.5, rn - rrn)) - rrn;
 
@@ -448,7 +467,7 @@ void evalTriangleShape(vec2 gPx, float S, out float outDist, out vec3 outCol) {
   vec2 edgesB[3] = vec2[3](vB, vC, vA);
 
   float inradius = triSide * 0.28867513;
-  float htScale = halftoneFactor(c0Col);
+  float htScale = cellScaleFactor(centroidPx, c0Col);
   float baseInset = inradius * (1.0 - clamp((1.0 - u_gap) * htScale, 0.16, 1.35));
 
   float maxEdgeDist = -1e5;
@@ -515,7 +534,7 @@ void evalVoronoiShape(vec2 gPx, float S, out float outDist, out vec3 outCol) {
   }
 
   vec3 c0Col = sampleCellColor(bestSeed);
-  float htScale = halftoneFactor(c0Col);
+  float htScale = cellScaleFactor(bestSeed, c0Col);
   float gapHalfWidth = S * 0.42 * (1.0 - clamp((1.0 - u_gap) * htScale, 0.15, 1.35));
 
   float cellDist = -1e5;
@@ -584,6 +603,15 @@ void main() {
   float ux = u_mirrorX == 1 ? (1.0 - v_uv.x) : v_uv.x;
   vec2 rawUv = u_cropOffset + vec2(ux, 1.0 - v_uv.y) * u_cropScale;
   vec3 rawOriginal = texture(u_rawSourceTex, clamp(rawUv, 0.0005, 0.9995)).rgb;
+
+  if (u_blendEnabled == 1) {
+    vec2 rawUvB = u_cropOffsetB + vec2(v_uv.x, 1.0 - v_uv.y) * u_cropScaleB;
+    vec3 rawB = texture(u_rawSourceTexB, clamp(rawUvB, 0.0005, 0.9995)).rgb;
+    rawOriginal = v_uv.x < 0.5 ? rawOriginal : rawB;
+    if (u_compareRaw == 1 && abs(v_uv.x - 0.5) * u_resolution.x < 1.5) {
+      rawOriginal = vec3(0.898, 1.0, 0.0);
+    }
+  }
 
   if (u_compareRaw == 1 || u_mix <= 0.001) {
     outColor = vec4(rawOriginal, 1.0);

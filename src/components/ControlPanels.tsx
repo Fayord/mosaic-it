@@ -1,7 +1,18 @@
 import React from "react";
-import { Camera, FolderOpen, Images, Layers, Video, VideoOff } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Camera,
+  Dices,
+  FolderOpen,
+  Images,
+  Layers,
+  Video,
+  VideoOff,
+} from "lucide-react";
 import {
   DEFAULT_STUDIO_PARAMS,
+  type BlendBorderMode,
+  type BlendMergeStyle,
   type ColorMode,
   type GroutMode,
   type InteractionMode,
@@ -11,7 +22,7 @@ import {
 import type { ActiveSourceKind, CameraQuality } from "../hooks/useImageSource";
 import { SliderRow } from "./SliderRow";
 
-export type MobileTabId = "style" | "connect" | "color" | "fx";
+export type MobileTabId = "style" | "connect" | "blend" | "color" | "fx";
 
 interface ShapeItem {
   id: TileShape;
@@ -117,18 +128,36 @@ const GROUT_MODES: Array<{ id: GroutMode; label: string }> = [
 const INTERACT_MODES: Array<{ id: InteractionMode; label: string }> = [
   { id: "off", label: "Off" },
   { id: "push", label: "Push" },
-  { id: "attract", label: "Attract" },
+  { id: "attract", label: "Pull" },
+];
+
+const MERGE_STYLES: Array<{ id: BlendMergeStyle; label: string }> = [
+  { id: "halftone", label: "Halftone" },
+  { id: "split", label: "Tile Split" },
+  { id: "blend", label: "Crossfade" },
+];
+
+const BORDER_MODES: Array<{ id: BlendBorderMode; label: string }> = [
+  { id: "straight", label: "Straight Line" },
+  { id: "random-steps", label: "Random Steps" },
+  { id: "organic-noise", label: "Random Curve" },
+  { id: "wave", label: "Wave Line" },
+  { id: "radial", label: "Radial Circle" },
+  { id: "luminance", label: "Tone Mask" },
 ];
 
 interface ControlPanelsProps {
   params: StudioParams;
   onChange: (updater: (prev: StudioParams) => StudioParams) => void;
   sourceKind: ActiveSourceKind;
+  primaryLabel: string;
+  secondaryLabel: string;
   cameraQuality: CameraQuality;
   isStartingCamera: boolean;
-  onOpenLibrary: () => void;
-  onTriggerUpload: () => void;
-  onTriggerCameraSnap: () => void;
+  onOpenLibrary: (target: "primary" | "secondary") => void;
+  onTriggerUpload: (target: "primary" | "secondary") => void;
+  onTriggerCameraSnap: (target: "primary" | "secondary") => void;
+  onSwapSources: () => void;
   onToggleLiveCam: () => void;
   onChangeCameraQuality: (q: CameraQuality) => void;
   mobileTab?: MobileTabId;
@@ -138,17 +167,21 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
   params,
   onChange,
   sourceKind,
+  primaryLabel,
+  secondaryLabel,
   cameraQuality,
   isStartingCamera,
   onOpenLibrary,
   onTriggerUpload,
   onTriggerCameraSnap,
+  onSwapSources,
   onToggleLiveCam,
   onChangeCameraQuality,
   mobileTab,
 }) => {
   const showStyle = !mobileTab || mobileTab === "style";
   const showConnect = !mobileTab || mobileTab === "connect";
+  const showBlend = !mobileTab || mobileTab === "blend";
   const showColor = !mobileTab || mobileTab === "color";
   const showFx = !mobileTab || mobileTab === "fx";
 
@@ -164,7 +197,7 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
               <span className="font-medium text-[var(--ink-primary)]">Image source</span>
               <button
                 type="button"
-                onClick={onOpenLibrary}
+                onClick={() => onOpenLibrary("primary")}
                 className="flex items-center gap-1 text-[11px] font-mono-tech text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
               >
                 <Images className="w-3.5 h-3.5" />
@@ -174,7 +207,7 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
             <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
-                onClick={onTriggerUpload}
+                onClick={() => onTriggerUpload("primary")}
                 className="flex items-center justify-center gap-1.5 py-2 px-2 border border-[var(--border-grid)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[11px] font-mono-tech cursor-pointer"
               >
                 <FolderOpen className="w-3.5 h-3.5 shrink-0" />
@@ -182,7 +215,7 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onTriggerCameraSnap}
+                onClick={() => onTriggerCameraSnap("primary")}
                 className="flex items-center justify-center gap-1.5 py-2 px-2 border border-[var(--border-grid)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[11px] font-mono-tech cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5 shrink-0" />
@@ -269,7 +302,6 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
             </div>
           </div>
 
-          {/* Quick primary size slider right under shapes on mobile Style tab */}
           {mobileTab === "style" && (
             <div className="pt-1">
               <SliderRow
@@ -426,7 +458,6 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
             }
           />
 
-          {/* Grout / Separation Background Mode */}
           <div className="pt-2 border-t border-[var(--border-grid)]">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-[var(--ink-primary)]">Gap background</span>
@@ -508,6 +539,276 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
         </div>
       )}
 
+      {/* V2 DUAL-IMAGE BLENDING & HALFTONE / BORDERLINE MERGE */}
+      {showBlend && (
+        <div className="p-3 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-[var(--accent-volt)]" />
+              <span className="font-medium text-[var(--ink-primary)]">
+                Dual-image merge (v2)
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="toggle-dual-blend"
+              onClick={() =>
+                onChange((p) => ({
+                  ...p,
+                  blend: { ...p.blend, enabled: !p.blend.enabled },
+                }))
+              }
+              className={`px-2.5 py-1 border font-mono-tech text-[10px] cursor-pointer transition-colors ${
+                params.blend.enabled
+                  ? "bg-[var(--accent-volt)] text-[var(--accent-ink)] border-[var(--accent-volt)] font-semibold"
+                  : "bg-[var(--bg-elevated)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] border-[var(--border-grid)]"
+              }`}
+            >
+              {params.blend.enabled ? "ACTIVE: 2 IMAGES" : "ENABLE 2-IMAGE MERGE"}
+            </button>
+          </div>
+
+          {/* Image A <-> Image B selector strip */}
+          <div className="p-2 border border-[var(--border-grid)] bg-[var(--bg-elevated)] space-y-2">
+            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+              <div className="min-w-0 flex-1">
+                <div className="font-mono-tech text-[10px] text-[var(--ink-muted)]">IMAGE A</div>
+                <div className="truncate font-medium">{primaryLabel}</div>
+              </div>
+              <button
+                type="button"
+                onClick={onSwapSources}
+                disabled={sourceKind === "camera-live"}
+                title="Swap Image A and Image B"
+                className="px-2 py-1 border border-[var(--border-grid)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] font-mono-tech text-[10px] flex items-center gap-1 cursor-pointer disabled:opacity-40"
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+                <span>SWAP</span>
+              </button>
+              <div className="min-w-0 flex-1 text-right">
+                <div className="font-mono-tech text-[10px] text-[var(--ink-muted)]">IMAGE B</div>
+                <div className="truncate font-medium">{secondaryLabel}</div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 font-mono-tech text-[10px]">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange((p) => ({ ...p, blend: { ...p.blend, enabled: true } }));
+                  onTriggerUpload("secondary");
+                }}
+                className="py-1.5 px-1.5 border border-[var(--border-grid)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <FolderOpen className="w-3 h-3 shrink-0" />
+                <span>LOAD B</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChange((p) => ({ ...p, blend: { ...p.blend, enabled: true } }));
+                  onTriggerCameraSnap("secondary");
+                }}
+                className="py-1.5 px-1.5 border border-[var(--border-grid)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Camera className="w-3 h-3 shrink-0" />
+                <span>SNAP B</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLibrary("secondary")}
+                className="py-1.5 px-1.5 border border-[var(--border-grid)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Images className="w-3 h-3 shrink-0" />
+                <span>GALLERY B</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Merge Style (Halftone / Tile Split / Crossfade) */}
+          <div className="space-y-1.5">
+            <span className="text-[var(--ink-muted)] text-[11px]">Merge method</span>
+            <div className="grid grid-cols-3 gap-1 font-mono-tech text-[11px]">
+              {MERGE_STYLES.map((ms) => {
+                const active = params.blend.mergeStyle === ms.id;
+                return (
+                  <button
+                    key={ms.id}
+                    type="button"
+                    onClick={() =>
+                      onChange((p) => ({
+                        ...p,
+                        blend: { ...p.blend, enabled: true, mergeStyle: ms.id },
+                      }))
+                    }
+                    className={`py-1.5 px-2 border cursor-pointer transition-colors ${
+                      active && params.blend.enabled
+                        ? "bg-[var(--accent-volt)] text-[var(--accent-ink)] border-[var(--accent-volt)] font-semibold"
+                        : "bg-[var(--bg-elevated)] text-[var(--ink-primary)] border-[var(--border-grid)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    {ms.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Connected Borderline Shape (Straight, Random Steps, Organic Noise, Wave, Radial, Tone) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--ink-muted)] text-[11px]">Borderline shape</span>
+              {params.blend.borderMode !== "straight" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange((p) => ({
+                      ...p,
+                      blend: {
+                        ...p.blend,
+                        enabled: true,
+                        seed: ((p.blend.seed + 37 + Math.floor(Math.random() * 200)) % 997) + 1,
+                      },
+                    }))
+                  }
+                  className="flex items-center gap-1 font-mono-tech text-[10px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
+                >
+                  <Dices className="w-3 h-3" />
+                  <span>SHUFFLE BORDER</span>
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-1 font-mono-tech text-[10px]">
+              {BORDER_MODES.map((bm) => {
+                const active = params.blend.borderMode === bm.id;
+                return (
+                  <button
+                    key={bm.id}
+                    type="button"
+                    onClick={() =>
+                      onChange((p) => ({
+                        ...p,
+                        blend: { ...p.blend, enabled: true, borderMode: bm.id },
+                      }))
+                    }
+                    className={`py-1.5 px-1.5 border cursor-pointer transition-colors ${
+                      active && params.blend.enabled
+                        ? "bg-[var(--accent-volt)] text-[var(--accent-ink)] border-[var(--accent-volt)] font-semibold"
+                        : "bg-[var(--bg-elevated)] text-[var(--ink-primary)] border-[var(--border-grid)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    {bm.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Quick orientation buttons */}
+          {params.blend.borderMode !== "radial" && params.blend.borderMode !== "luminance" && (
+            <div className="grid grid-cols-4 gap-1 font-mono-tech text-[10px]">
+              {[
+                { label: "L | R", angle: 0 },
+                { label: "T | B", angle: 90 },
+                { label: "DIAG /", angle: 45 },
+                { label: "DIAG \\", angle: -45 },
+              ].map((presetAngle) => (
+                <button
+                  key={presetAngle.label}
+                  type="button"
+                  onClick={() =>
+                    onChange((p) => ({
+                      ...p,
+                      blend: { ...p.blend, enabled: true, angle: presetAngle.angle },
+                    }))
+                  }
+                  className={`py-1 border cursor-pointer ${
+                    params.blend.enabled && params.blend.angle === presetAngle.angle
+                      ? "border-[var(--accent-volt)] text-[var(--ink-primary)] bg-[var(--bg-hover)] font-semibold"
+                      : "border-[var(--border-grid)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {presetAngle.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Blend Geometry Sliders */}
+          <div className="space-y-1">
+            <SliderRow
+              label="Borderline position"
+              value={params.blend.position}
+              defaultValue={def.blend.position}
+              min={0.05}
+              max={0.95}
+              step={0.01}
+              formatValue={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) =>
+                onChange((p) => ({
+                  ...p,
+                  blend: { ...p.blend, enabled: true, position: v },
+                }))
+              }
+            />
+
+            <SliderRow
+              label="Halftone / transition spread"
+              value={params.blend.feather}
+              defaultValue={def.blend.feather}
+              min={0}
+              max={1}
+              step={0.02}
+              formatValue={(v) =>
+                v <= 0.02 ? "Sharp Cut" : v >= 0.96 ? "Full Weave" : `${Math.round(v * 100)}%`
+              }
+              onChange={(v) =>
+                onChange((p) => ({
+                  ...p,
+                  blend: { ...p.blend, enabled: true, feather: v },
+                }))
+              }
+            />
+
+            {params.blend.borderMode !== "radial" && params.blend.borderMode !== "luminance" && (
+              <SliderRow
+                label="Border angle"
+                value={params.blend.angle}
+                defaultValue={def.blend.angle}
+                min={-180}
+                max={180}
+                step={5}
+                formatValue={(v) => `${Math.round(v)}°`}
+                onChange={(v) =>
+                  onChange((p) => ({
+                    ...p,
+                    blend: { ...p.blend, enabled: true, angle: v },
+                  }))
+                }
+              />
+            )}
+
+            {params.blend.borderMode !== "straight" && (
+              <SliderRow
+                label="Border randomness / jag"
+                value={params.blend.randomness}
+                defaultValue={def.blend.randomness}
+                min={0}
+                max={1}
+                step={0.02}
+                formatValue={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) =>
+                  onChange((p) => ({
+                    ...p,
+                    blend: { ...p.blend, enabled: true, randomness: v },
+                  }))
+                }
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       {/* COLOR FILTERS & QUANTIZATION */}
       {showColor && (
         <div className="p-3 space-y-2.5">
@@ -559,6 +860,7 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
               <label className="flex items-center gap-1.5 text-[11px] cursor-pointer">
                 <input
                   type="color"
+                  aria-label="Duotone shadow color"
                   value={params.color.duotoneShadow}
                   onChange={(e) =>
                     onChange((p) => ({
@@ -574,6 +876,7 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
                 <span className="font-mono-tech text-[var(--ink-muted)]">Highlight</span>
                 <input
                   type="color"
+                  aria-label="Duotone highlight color"
                   value={params.color.duotoneHighlight}
                   onChange={(e) =>
                     onChange((p) => ({
@@ -667,11 +970,11 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
         </div>
       )}
 
-      {/* POST FX, TOUCH RIPPLE & V2 LAYER SEAM */}
+      {/* POST FX & TOUCH WARP */}
       {showFx && (
         <div className="p-3 space-y-2.5">
           <span className="block font-medium text-[var(--ink-primary)]">
-            Atmosphere & touch interaction
+            Atmosphere & touch warp
           </span>
 
           <SliderRow
@@ -715,7 +1018,7 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
 
           <div className="pt-2 border-t border-[var(--border-grid)] space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[var(--ink-primary)]">Finger / mouse ripple</span>
+              <span className="text-[var(--ink-primary)]">Touch Warp lens</span>
               <div className="flex gap-1 font-mono-tech text-[10px]">
                 {INTERACT_MODES.map((im) => (
                   <button
@@ -738,11 +1041,15 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
                 ))}
               </div>
             </div>
+            <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
+              Touch or drag on the canvas to push mosaic tiles outward or pull them toward your
+              finger. The warp stays pinned where you touch so you can export it.
+            </p>
 
             {params.interaction.mode !== "off" && (
               <>
                 <SliderRow
-                  label="Ripple strength"
+                  label="Warp strength"
                   value={params.interaction.strength}
                   defaultValue={def.interaction.strength}
                   min={0.1}
@@ -757,7 +1064,7 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
                   }
                 />
                 <SliderRow
-                  label="Ripple radius"
+                  label="Warp radius"
                   value={params.interaction.radius}
                   defaultValue={def.interaction.radius}
                   min={0.08}
@@ -773,19 +1080,6 @@ export const ControlPanels: React.FC<ControlPanelsProps> = ({
                 />
               </>
             )}
-          </div>
-
-          {/* V2 Dual-Image Layer Slot preview matching asc11.com Layer strip */}
-          <div className="pt-2 border-t border-[var(--border-grid)]">
-            <div className="flex items-center justify-between px-2.5 py-2 border border-dashed border-[var(--border-grid)] bg-[var(--bg-elevated)]/50 text-[var(--ink-muted)]">
-              <div className="flex items-center gap-1.5 text-[11px]">
-                <Layers className="w-3.5 h-3.5" />
-                <span>Dual-Image Halftone Merge</span>
-              </div>
-              <span className="font-mono-tech text-[10px] px-1.5 py-0.5 border border-[var(--border-grid)]">
-                V2 SLOT
-              </span>
-            </div>
           </div>
         </div>
       )}

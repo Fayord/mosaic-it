@@ -16,6 +16,29 @@ export interface SourcePayload {
   mirrorX: boolean;
 }
 
+async function decodeFileToImage(
+  file: File,
+): Promise<{ element: ImageBitmap | HTMLImageElement; width: number; height: number }> {
+  if ("createImageBitmap" in window) {
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+      return { element: bmp, width: bmp.width, height: bmp.height };
+    } catch {
+      const bmp = await createImageBitmap(file);
+      return { element: bmp, width: bmp.width, height: bmp.height };
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("Could not decode selected image."));
+    el.src = url;
+  });
+  URL.revokeObjectURL(url);
+  return { element: img, width: img.naturalWidth, height: img.naturalHeight };
+}
+
 export function useImageSource() {
   const [source, setSource] = useState<SourcePayload>(() => {
     const initial = SAMPLE_ASSETS[0];
@@ -32,6 +55,22 @@ export function useImageSource() {
     };
   });
 
+  // V2 Secondary Image Source (ready immediately with contrasting starter asset)
+  const [secondarySource, setSecondarySource] = useState<SourcePayload>(() => {
+    const second = SAMPLE_ASSETS[2]; // Bauhaus Geometry
+    const canvas = renderSampleCanvas(second.id);
+    return {
+      kind: "sample",
+      label: second.name,
+      sampleId: second.id,
+      element: canvas,
+      width: canvas.width,
+      height: canvas.height,
+      isLiveVideo: false,
+      mirrorX: false,
+    };
+  });
+
   const [cameraFacing, setCameraFacing] = useState<CameraFacing>("environment");
   const [cameraQuality, setCameraQuality] = useState<CameraQuality>(720);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -39,7 +78,8 @@ export function useImageSource() {
 
   const streamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const bitmapRef = useRef<ImageBitmap | null>(null);
+  const primaryBitmapRef = useRef<ImageBitmap | null>(null);
+  const secondaryBitmapRef = useRef<ImageBitmap | null>(null);
 
   const stopCameraTracks = useCallback(() => {
     if (streamRef.current) {
@@ -54,24 +94,32 @@ export function useImageSource() {
     }
   }, []);
 
-  const releaseBitmap = useCallback(() => {
-    if (bitmapRef.current) {
-      bitmapRef.current.close();
-      bitmapRef.current = null;
+  const releasePrimaryBitmap = useCallback(() => {
+    if (primaryBitmapRef.current) {
+      primaryBitmapRef.current.close();
+      primaryBitmapRef.current = null;
+    }
+  }, []);
+
+  const releaseSecondaryBitmap = useCallback(() => {
+    if (secondaryBitmapRef.current) {
+      secondaryBitmapRef.current.close();
+      secondaryBitmapRef.current = null;
     }
   }, []);
 
   useEffect(() => {
     return () => {
       stopCameraTracks();
-      releaseBitmap();
+      releasePrimaryBitmap();
+      releaseSecondaryBitmap();
     };
-  }, [stopCameraTracks, releaseBitmap]);
+  }, [stopCameraTracks, releasePrimaryBitmap, releaseSecondaryBitmap]);
 
   const selectSample = useCallback(
     (sampleId: string) => {
       stopCameraTracks();
-      releaseBitmap();
+      releasePrimaryBitmap();
       setCameraError(null);
       const asset = SAMPLE_ASSETS.find((a) => a.id === sampleId) ?? SAMPLE_ASSETS[0];
       const canvas = renderSampleCanvas(asset.id);
@@ -86,7 +134,27 @@ export function useImageSource() {
         mirrorX: false,
       });
     },
-    [stopCameraTracks, releaseBitmap],
+    [stopCameraTracks, releasePrimaryBitmap],
+  );
+
+  const selectSecondarySample = useCallback(
+    (sampleId: string) => {
+      releaseSecondaryBitmap();
+      setCameraError(null);
+      const asset = SAMPLE_ASSETS.find((a) => a.id === sampleId) ?? SAMPLE_ASSETS[1];
+      const canvas = renderSampleCanvas(asset.id);
+      setSecondarySource({
+        kind: "sample",
+        label: asset.name,
+        sampleId: asset.id,
+        element: canvas,
+        width: canvas.width,
+        height: canvas.height,
+        isLiveVideo: false,
+        mirrorX: false,
+      });
+    },
+    [releaseSecondaryBitmap],
   );
 
   const loadImageFile = useCallback(
@@ -95,46 +163,18 @@ export function useImageSource() {
       setCameraError(null);
 
       try {
-        let decoded: ImageBitmap | HTMLImageElement;
-        let width = 0;
-        let height = 0;
-
-        if ("createImageBitmap" in window) {
-          try {
-            const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-            releaseBitmap();
-            bitmapRef.current = bmp;
-            decoded = bmp;
-            width = bmp.width;
-            height = bmp.height;
-          } catch {
-            const bmp = await createImageBitmap(file);
-            releaseBitmap();
-            bitmapRef.current = bmp;
-            decoded = bmp;
-            width = bmp.width;
-            height = bmp.height;
-          }
-        } else {
-          const url = URL.createObjectURL(file);
-          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const el = new Image();
-            el.onload = () => resolve(el);
-            el.onerror = () => reject(new Error("Could not decode selected image."));
-            el.src = url;
-          });
-          URL.revokeObjectURL(url);
-          decoded = img;
-          width = img.naturalWidth;
-          height = img.naturalHeight;
+        const decoded = await decodeFileToImage(file);
+        releasePrimaryBitmap();
+        if ("close" in decoded.element) {
+          primaryBitmapRef.current = decoded.element;
         }
 
         setSource({
           kind: "upload",
           label: file.name || "Uploaded photo",
-          element: decoded,
-          width,
-          height,
+          element: decoded.element,
+          width: decoded.width,
+          height: decoded.height,
           isLiveVideo: false,
           mirrorX: false,
         });
@@ -146,8 +186,49 @@ export function useImageSource() {
         );
       }
     },
-    [stopCameraTracks, releaseBitmap],
+    [stopCameraTracks, releasePrimaryBitmap],
   );
+
+  const loadSecondaryImageFile = useCallback(
+    async (file: File) => {
+      setCameraError(null);
+      try {
+        const decoded = await decodeFileToImage(file);
+        releaseSecondaryBitmap();
+        if ("close" in decoded.element) {
+          secondaryBitmapRef.current = decoded.element;
+        }
+
+        setSecondarySource({
+          kind: "upload",
+          label: file.name || "Second photo",
+          element: decoded.element,
+          width: decoded.width,
+          height: decoded.height,
+          isLiveVideo: false,
+          mirrorX: false,
+        });
+      } catch (err) {
+        setCameraError(
+          err instanceof Error
+            ? err.message
+            : "Unsupported second image format. Choose a PNG, JPG, or WebP image.",
+        );
+      }
+    },
+    [releaseSecondaryBitmap],
+  );
+
+  const swapPrimaryAndSecondary = useCallback(() => {
+    if (source.isLiveVideo) return;
+    const prevPrimaryBmp = primaryBitmapRef.current;
+    primaryBitmapRef.current = secondaryBitmapRef.current;
+    secondaryBitmapRef.current = prevPrimaryBmp;
+
+    const prevPrimary = source;
+    setSource(secondarySource);
+    setSecondarySource(prevPrimary);
+  }, [source, secondarySource]);
 
   const startLiveCamera = useCallback(
     async (facing: CameraFacing = cameraFacing, quality: CameraQuality = cameraQuality) => {
@@ -161,7 +242,7 @@ export function useImageSource() {
       setIsStartingCamera(true);
       setCameraError(null);
       stopCameraTracks();
-      releaseBitmap();
+      releasePrimaryBitmap();
 
       try {
         const idealLong = quality === 1080 ? 1920 : quality === 720 ? 1280 : 640;
@@ -206,7 +287,7 @@ export function useImageSource() {
         setIsStartingCamera(false);
       }
     },
-    [cameraFacing, cameraQuality, stopCameraTracks, releaseBitmap],
+    [cameraFacing, cameraQuality, stopCameraTracks, releasePrimaryBitmap],
   );
 
   const flipLiveCamera = useCallback(async () => {
@@ -258,13 +339,17 @@ export function useImageSource() {
 
   return {
     source,
+    secondarySource,
     cameraFacing,
     cameraQuality,
     cameraError,
     isStartingCamera,
     clearError: () => setCameraError(null),
     selectSample,
+    selectSecondarySample,
     loadImageFile,
+    loadSecondaryImageFile,
+    swapPrimaryAndSecondary,
     startLiveCamera,
     flipLiveCamera,
     changeCameraQuality,

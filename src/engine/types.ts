@@ -22,6 +22,16 @@ export type ColorMode =
 
 export type InteractionMode = "off" | "push" | "attract";
 
+export type BlendMergeStyle = "halftone" | "split" | "blend";
+
+export type BlendBorderMode =
+  | "straight"
+  | "random-steps"
+  | "organic-noise"
+  | "wave"
+  | "radial"
+  | "luminance";
+
 export interface MosaicGeometryParams {
   shape: TileShape;
   /** Reference tile size in px on a 1000px short-edge canvas (6..96) */
@@ -72,16 +82,20 @@ export interface InteractionParams {
   radius: number;
 }
 
-/**
- * Reserved v2 seam for two-image blending & configurable split borders.
- * Kept cleanly in engine state so v2 plugs into Pass 1 without rewriting Pass 3.
- */
-export interface SecondaryBlendSeam {
+export interface DualBlendParams {
   enabled: boolean;
-  borderMode: "straight" | "random-steps" | "noise" | "halftone-wipe";
-  borderPosition: number;
-  borderAngle: number;
-  borderFeather: number;
+  mergeStyle: BlendMergeStyle;
+  borderMode: BlendBorderMode;
+  /** 0..1 borderline position (0.5 = centered 50/50) */
+  position: number;
+  /** 0..1 transition / halftone spread width (0 = sharp cut, 1 = full-image weave) */
+  feather: number;
+  /** -180..+180 degrees borderline angle */
+  angle: number;
+  /** 0..1 amplitude of random steps / organic noise / wave contour */
+  randomness: number;
+  /** Deterministic random seed (0..999) for random borderlines */
+  seed: number;
 }
 
 export interface StudioParams {
@@ -90,7 +104,7 @@ export interface StudioParams {
   grout: GroutParams;
   color: ColorFilterParams;
   interaction: InteractionParams;
-  v2Blend?: SecondaryBlendSeam;
+  blend: DualBlendParams;
 }
 
 export interface TelemetryStats {
@@ -137,5 +151,15 @@ export const DEFAULT_STUDIO_PARAMS: StudioParams = {
     mode: "off",
     strength: 0.45,
     radius: 0.22,
+  },
+  blend: {
+    enabled: false,
+    mergeStyle: "halftone",
+    borderMode: "straight",
+    position: 0.5,
+    feather: 0.32,
+    angle: 0,
+    randomness: 0.45,
+    seed: 42,
   },
 };

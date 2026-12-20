@@ -67,6 +67,33 @@ export function computeAspectCrop(
   };
 }
 
+export function computeCropToNumericAspect(
+  sourceWidth: number,
+  sourceHeight: number,
+  targetAspect: number,
+): { offsetX: number; offsetY: number; scaleX: number; scaleY: number } {
+  const safeW = Math.max(1, sourceWidth);
+  const safeH = Math.max(1, sourceHeight);
+  const sourceAspect = safeW / safeH;
+  const safeTarget = Math.max(0.05, targetAspect);
+
+  let scaleX = 1;
+  let scaleY = 1;
+  if (Math.abs(sourceAspect - safeTarget) > 1e-4) {
+    if (sourceAspect > safeTarget) {
+      scaleX = safeTarget / sourceAspect;
+    } else {
+      scaleY = sourceAspect / safeTarget;
+    }
+  }
+  return {
+    offsetX: (1 - scaleX) * 0.5,
+    offsetY: (1 - scaleY) * 0.5,
+    scaleX,
+    scaleY,
+  };
+}
+
 export function hexToRgbNormalized(hex: string): [number, number, number] {
   const cleaned = hex.trim().replace(/^#/, "");
   if (cleaned.length === 3) {

@@ -7,22 +7,31 @@ import { canShareFiles } from "../utils/exportImage";
 
 interface LibraryModalProps {
   open: boolean;
-  activeSampleId?: string;
+  target: "primary" | "secondary";
+  onTargetChange: (target: "primary" | "secondary") => void;
+  activePrimarySampleId?: string;
+  activeSecondarySampleId?: string;
   onClose: () => void;
-  onSelectSample: (id: string) => void;
-  onUploadClick: () => void;
-  onCameraSnapClick: () => void;
+  onSelectSample: (id: string, target: "primary" | "secondary") => void;
+  onUploadClick: (target: "primary" | "secondary") => void;
+  onCameraSnapClick: (target: "primary" | "secondary") => void;
 }
 
 export const LibraryModal: React.FC<LibraryModalProps> = ({
   open,
-  activeSampleId,
+  target,
+  onTargetChange,
+  activePrimarySampleId,
+  activeSecondarySampleId,
   onClose,
   onSelectSample,
   onUploadClick,
   onCameraSnapClick,
 }) => {
   if (!open) return null;
+
+  const activeSampleId =
+    target === "primary" ? activePrimarySampleId : activeSecondarySampleId;
 
   return (
     <div
@@ -53,28 +62,54 @@ export const LibraryModal: React.FC<LibraryModalProps> = ({
           </button>
         </div>
 
+        {/* Target Image A vs Image B (Dual-Image Merge) */}
+        <div className="px-3 pt-2.5 grid grid-cols-2 gap-1 font-mono-tech text-[11px]">
+          <button
+            type="button"
+            onClick={() => onTargetChange("primary")}
+            className={`py-1.5 border cursor-pointer ${
+              target === "primary"
+                ? "bg-[var(--accent-volt)] text-[var(--accent-ink)] border-[var(--accent-volt)] font-semibold"
+                : "border-[var(--border-grid)] bg-[var(--bg-elevated)] text-[var(--ink-muted)]"
+            }`}
+          >
+            LOAD INTO IMAGE A
+          </button>
+          <button
+            type="button"
+            onClick={() => onTargetChange("secondary")}
+            className={`py-1.5 border cursor-pointer ${
+              target === "secondary"
+                ? "bg-[var(--accent-volt)] text-[var(--accent-ink)] border-[var(--accent-volt)] font-semibold"
+                : "border-[var(--border-grid)] bg-[var(--bg-elevated)] text-[var(--ink-muted)]"
+            }`}
+          >
+            LOAD INTO IMAGE B (BLEND)
+          </button>
+        </div>
+
         <div className="p-3 grid grid-cols-2 gap-2 border-b border-[var(--border-grid)]">
           <button
             type="button"
             onClick={() => {
               onClose();
-              onUploadClick();
+              onUploadClick(target);
             }}
             className="flex items-center justify-center gap-2 py-2.5 px-3 bg-[var(--accent-volt)] text-[var(--accent-ink)] font-mono-tech text-xs font-semibold cursor-pointer"
           >
             <FolderOpen className="w-4 h-4" />
-            <span>CHOOSE PHOTO</span>
+            <span>CHOOSE PHOTO ({target === "primary" ? "A" : "B"})</span>
           </button>
           <button
             type="button"
             onClick={() => {
               onClose();
-              onCameraSnapClick();
+              onCameraSnapClick(target);
             }}
             className="flex items-center justify-center gap-2 py-2.5 px-3 border border-[var(--border-grid)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] font-mono-tech text-xs cursor-pointer"
           >
             <Camera className="w-4 h-4" />
-            <span>SNAP CAMERA</span>
+            <span>SNAP CAMERA ({target === "primary" ? "A" : "B"})</span>
           </button>
         </div>
 
@@ -86,7 +121,7 @@ export const LibraryModal: React.FC<LibraryModalProps> = ({
                 key={asset.id}
                 type="button"
                 onClick={() => {
-                  onSelectSample(asset.id);
+                  onSelectSample(asset.id, target);
                   onClose();
                 }}
                 className={`group text-left border transition-colors cursor-pointer overflow-hidden ${
@@ -178,7 +213,7 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
               key={preset.id}
               type="button"
               onClick={() => {
-                onApplyPreset(preset.apply(params.aspectRatio));
+                onApplyPreset(preset.apply(params.aspectRatio, params.blend));
                 onClose();
               }}
               className="p-2.5 text-left border border-[var(--border-grid)] bg-[var(--bg-elevated)] hover:border-[var(--accent-volt)] transition-colors cursor-pointer"
