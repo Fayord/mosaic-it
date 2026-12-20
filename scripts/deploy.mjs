@@ -29,20 +29,20 @@ if (!shouldDeploy) {
 
 const whoami = spawnSync(
   "./node_modules/.bin/wrangler",
-  ["whoami", "--profile", "personal", "--json"],
+  ["whoami", "--json"],
   { cwd: rootDir, encoding: "utf8", env: process.env },
 );
 
 if (whoami.status !== 0) {
-  console.error("FATAL: `wrangler whoami --profile personal` failed:", whoami.stderr || whoami.stdout);
+  console.error("FATAL: `wrangler whoami` failed:", whoami.stderr || whoami.stdout);
   process.exit(1);
 }
 
 if (!whoami.stdout.includes(EXPECTED_PERSONAL_ACCOUNT_ID)) {
   console.error(
-    `FATAL: Active 'personal' Wrangler profile does not include personal account ${EXPECTED_PERSONAL_ACCOUNT_ID}.`,
+    `FATAL: Active Wrangler profile does not include personal account ${EXPECTED_PERSONAL_ACCOUNT_ID}. Run \`npx wrangler auth activate personal\`.`,
   );
   process.exit(1);
 }
 
-run("./node_modules/.bin/wrangler", ["deploy", "--profile", "personal", "--config", "wrangler.jsonc"]);
+run("./node_modules/.bin/wrangler", ["deploy", "--config", "wrangler.jsonc"]);
