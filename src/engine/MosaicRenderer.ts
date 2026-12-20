@@ -518,9 +518,7 @@ export class MosaicRenderer {
     maxEdge = 4096,
   ): Promise<{ blob: Blob; width: number; height: number }> {
     const prevCompare = this.compareRaw;
-    const prevPointerActive = this.pointerActive;
     this.compareRaw = false;
-    this.pointerActive = false;
 
     const { width, height } = this.executePipeline(maxEdge, false);
 
@@ -539,7 +537,6 @@ export class MosaicRenderer {
 
     // Restore interactive preview immediately in the same tick to prevent visual jump
     this.compareRaw = prevCompare;
-    this.pointerActive = prevPointerActive;
     const previewMaxEdge = window.innerWidth < 768 ? 1280 : 1680;
     this.executePipeline(previewMaxEdge, true);
 
